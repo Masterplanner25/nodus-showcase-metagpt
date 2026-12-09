@@ -6,16 +6,25 @@
 // Roles talk through a shared message board routed by address.
 //
 // Here:
-//   * Roles are NATIVE Nodus agents      -> agent_call(role, payload)   (#19)
+//   * Roles are NATIVE Nodus agents      -> agent_call(role, payload)
 //   * The message board is a CHANNEL      -> send(bus, msg) / recv(bus)
 //   * The round-loop mirrors Team.run     -> while n_round > 0 && more roles
-//   * Reviewers run CONCURRENTLY          -> spawn(coroutine(...)) + a fan-in channel
+//   * Reviewers run CONCURRENTLY          -> spawn(coroutine(...)) + agent_call_async
+//                                            + a fan-in channel
 //
 // The role "Actions" (the model calls) live in the host (host.py) — same
 // runtime/content split as MetaGPT, where Team/Environment is the orchestration
 // and Roles' Actions call the LLM.
 
 import "std:memory" as memory
+
+// What a role said, or a failure that names the role and the cause.
+fn answer(role, res) {
+    if (!res["ok"]) {
+        throw "\(role) failed: \(res["error"]["message"])"
+    }
+    return res["result"]["content"]
+}
 
 // Channels/recv must run inside a coroutine driven by run_loop() (embedded mode).
 let company = coroutine(fn() {
@@ -33,7 +42,7 @@ let company = coroutine(fn() {
         let role = pipeline[idx]
         let incoming = recv(bus)                          // role observes its message
         let res = agent_call(role, {"idea": idea, "incoming": incoming})
-        let content = res["result"]["content"]
+        let content = answer(role, res)
         print("[\(role)] \(headline(content))")
         write_artifact(workdir(), role, content)
         memory.put(role, content)
@@ -51,15 +60,15 @@ let company = coroutine(fn() {
     while (r < len(reviewers)) {
         let who = reviewers[r]
         spawn(coroutine(fn() {
-            let rev = agent_call(who, {"incoming": last})
-            send(reviews, rev["result"]["content"])
+            // The async form yields while the model works, so the other review runs.
+            send(reviews, {"role": who, "res": agent_call_async(who, {"incoming": last})})
         }))
         r = r + 1i
     }
     let got = 0i
     while (got < len(reviewers)) {
-        let critique = recv(reviews)                      // fan-in
-        print("[review] \(critique)")
+        let review = recv(reviews)                        // fan-in
+        print("[review] \(answer(review["role"], review["res"]))")
         got = got + 1i
     }
     close(reviews)

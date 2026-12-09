@@ -8,22 +8,19 @@ the host owns the role Actions — the same split MetaGPT draws between
 Team/Environment (orchestration) and Roles' Actions (the model work).
 
 Run:
-    PYTHONPATH="C:/dev/Coding Language/src" "C:/dev/Coding Language/.venv/Scripts/python.exe" host.py
+    pip install -r requirements.txt
+    python host.py
 
 Env knobs:
-    METAGPT_IDEA = the product idea (default: a CLI expense tracker)
+    METAGPT_IDEA   = the product idea (default: a CLI expense tracker)
+    METAGPT_MOCK=1 = force the deterministic mock (ignore any provider key)
 """
 
 import os
 import sys
 
-sys.path.insert(0, "C:/dev/Coding Language/src")  # dev source must win (CLAUDE.md)
-
-from nodus.runtime.embedding import NodusRuntime          # noqa: E402
-from nodus.services.agent_runtime import (                # noqa: E402
-    register_agent,
-    unregister_agent,
-)
+from nodus.runtime.embedding import NodusRuntime
+from nodus.services.agent_runtime import register_agent, unregister_agent
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(HERE, "output")
@@ -137,8 +134,10 @@ def main() -> int:
     sys.stdout.write(result.get("stdout", ""))
     if result.get("stderr"):
         sys.stderr.write(result["stderr"])
-    if not result.get("ok", False):
-        print("FLOW ERROR:", result.get("error"), file=sys.stderr)
+    # The flow runs in a spawned coroutine, and a failure there leaves `ok` true.
+    if not result.get("ok", False) or result.get("spawned_errors"):
+        errors = [result["error"]] if result.get("error") else result.get("spawned_errors", [])
+        print("FLOW ERROR:", "; ".join(e["message"] for e in errors), file=sys.stderr)
         return 1
     print(f"\nOK. Artifacts in: {OUTPUT_DIR}")
     return 0
